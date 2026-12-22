@@ -336,6 +336,57 @@ header[data-testid="stHeader"] { background: transparent; }
 .st-key-narrow [data-testid="stExpander"] { margin-top: 14px; }
 .st-key-narrow [data-testid="stExpander"] summary p { font-weight: 600; color: #cbd5e1; }
 
+
+/* ---------- v3: connect card, actions, recent, batch ---------- */
+.vl-connect { display: flex; gap: 16px; align-items: flex-start; text-align: left; padding: 20px 22px;
+  border-radius: 18px; border: 1px solid rgba(139,92,246,0.35);
+  background: linear-gradient(135deg, rgba(139,92,246,0.12), rgba(34,211,238,0.04) 70%); }
+.vl-connect-icon { flex: 0 0 auto; width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center;
+  background: rgba(139,92,246,0.2); font-size: 1.1rem; }
+.vl-connect-title { color: #fff; font-weight: 650; font-size: 1.02rem; }
+.vl-connect-text { color: var(--muted); font-size: .88rem; line-height: 1.6; margin-top: 4px; }
+.vl-connect-text a { color: #c4b5fd; }
+.vl-connect-text code { color: #a5f3fc; background: rgba(0,0,0,0.3); padding: 1px 6px; border-radius: 6px; font-size: .8rem; }
+.st-key-connect { margin-top: 18px; gap: 14px; }
+.st-key-connect [data-testid="stTextInputRootElement"] { height: 50px !important; border-radius: 14px !important; }
+.st-key-connect button { height: 50px !important; border-radius: 14px !important; justify-content: center !important; }
+
+[class*="st-key-actions_"] { margin-top: 12px; align-items: center; flex-wrap: wrap; }
+[class*="st-key-actions_"] button { min-height: 0 !important; height: auto !important; padding: 6px 13px !important;
+  border-radius: 10px !important; justify-content: center !important; }
+[class*="st-key-actions_"] button p { font-size: .84rem !important; }
+.vl-run-meta { color: var(--faint); font-size: .76rem; margin-left: auto; font-family: 'JetBrains Mono', monospace; }
+[class*="st-key-actions_"] [data-testid="stElementContainer"]:has(.vl-run-meta) { margin-left: auto; }
+
+.st-key-recent { margin-top: 44px; }
+.st-key-recent .stButton > button { min-height: 0 !important; padding: 10px 14px !important; border-radius: 12px; }
+.st-key-recent .stButton > button p { font-size: .88rem !important; color: #cbd5e1; white-space: nowrap !important;
+  overflow: hidden !important; text-overflow: ellipsis !important; }
+.st-key-clear_history button { padding: 2px 8px !important; min-height: 0 !important; height: auto !important;
+  border: 0 !important; background: transparent !important; }
+.st-key-clear_history button p { font-size: .78rem !important; color: var(--faint) !important; }
+
+[data-testid="stFileUploaderDropzone"] { background: var(--surface) !important; border: 1px dashed var(--border-strong) !important; border-radius: 14px !important; }
+
+
+/* ---------- v4: compact copy ---------- */
+.vl-hint { color: var(--muted); font-size: .86rem; margin: 4px 0 14px 0; }
+.vl-lead { color: #cbd5e1; font-size: .95rem; line-height: 1.6; }
+.vl-lead b { color: #fff; }
+.vl-kf { margin-top: 16px; border-color: rgba(139,92,246,0.35);
+  background: linear-gradient(135deg, rgba(139,92,246,0.12), rgba(34,211,238,0.05) 60%, rgba(255,255,255,0.01)); }
+.vl-kf-row { display: flex; gap: 56px; flex-wrap: wrap; }
+.vl-chart-title { display: flex; align-items: baseline; gap: 10px; margin: 10px 0 0 0; font-size: .74rem; font-weight: 650;
+  letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+.vl-chart-hint { text-transform: none; letter-spacing: 0; font-weight: 500; color: var(--faint); font-size: .78rem; }
+.vl-signal { height: 100%; }
+.vl-signal-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.vl-signal-letter { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; font-weight: 800;
+  font-family: 'JetBrains Mono', monospace; }
+.vl-signal-name { color: #fff; font-weight: 650; font-size: 1rem; }
+.vl-signal .vl-formula { margin-top: 14px; }
+.vl-step p { font-size: .86rem; }
+
 @media (max-width: 640px) {
   .vl-result { padding: 20px 18px; }
   .vl-result-top { flex-direction: column; align-items: flex-start; gap: 6px; }
@@ -426,13 +477,12 @@ def home_hero() -> str:
     return """
 <div class="vl-home">
   <div class="vl-home-title">Know when your AI<br>is making things up.</div>
-  <div class="vl-home-sub">Ask a question. VeriLens checks the answer and tells you how much to trust it.</div>
+  <div class="vl-home-sub">Ask anything. See how much to trust the answer.</div>
 </div>"""
 
 
 def footer() -> str:
-    return """<div class="vl-footer">Final-year project · AI-Driven Uncertainty Calibration for Hallucination
-Detection and Self-Verification in Large Language Models</div>"""
+    return """<div class="vl-footer">VeriLens · Hallucination detection for LLMs</div>"""
 
 
 def connection_line(connected: bool, n_models: int) -> str:
@@ -449,22 +499,22 @@ def result_card(res: dict) -> str:
     agree = sum(1 for s in res["samples"] if s["overall"] == "agree")
     checks = res["verification"]["checks"]
     passed = sum(1 for c in checks if c["label"] == "consistent")
-    summary = f"{agree} of {n} re-generated answers agree"
+    summary = f"{agree}/{n} answers agree"
     if checks:
-        summary += f" · {passed} of {len(checks)} fact-checks passed"
+        summary += f" · {passed}/{len(checks)} fact-checks passed"
 
     spans = []
     for s in res["sentences"]:
         cls = "ok" if s["score"] >= 0.75 else ("mid" if s["score"] >= 0.45 else "bad")
         sup = sum(1 for l in s["labels"] if l == "supported")
-        tip = f"Supported by {sup} of {n} re-generated answers"
+        tip = f"Repeated in {sup} of {n} answers"
         spans.append(f'<span class="vl-sent {cls}" title="{esc(tip)}">{esc(s["text"])}</span>')
 
     claimed, final = res["features"]["verbalized"], res["final"]
     gap = ""
     if claimed - final > 0.25:
-        gap = (f'<div class="vl-gap"><span>Model claimed <b>{claimed * 100:.0f}%</b> confidence</span>'
-               f'<span class="vl-gap-arrow">→</span><span>evidence supports <b>{final * 100:.0f}%</b></span></div>')
+        gap = (f'<div class="vl-gap"><span>Model claimed <b>{claimed * 100:.0f}%</b></span>'
+               f'<span class="vl-gap-arrow">→</span><span>actually <b>{final * 100:.0f}%</b></span></div>')
 
     return f"""
 <div class="vl-result" style="border-color:{color}38">
@@ -482,8 +532,8 @@ def result_card(res: dict) -> str:
   <div class="vl-answer">{' '.join(spans)}</div>
   <div class="vl-legend">
     <span><i style="background:#34d399"></i>Consistent</span>
-    <span><i style="background:#fbbf24"></i>Uncertain</span>
-    <span><i style="background:#f87171"></i>Likely hallucinated</span>
+    <span><i style="background:#fbbf24"></i>Unsure</span>
+    <span><i style="background:#f87171"></i>Made up</span>
   </div>
 </div>"""
 
@@ -520,21 +570,22 @@ def signals_card(res: dict) -> str:
     w = cfg["weights"]
     total = sum(w)
     rows = [
-        _bar("Semantic consistency", f"sentence support {d['sentence_mean']:.2f} · answer agreement {d['agreement']:.2f}", f["consistency"]),
-        _bar("Self-verification (CoVe)", f"verdict: {res['verification']['verdict']} · checks {d['check_mean']:.2f}", f["verification"]),
-        _bar("Verbalized confidence", "what the model claims about itself", f["verbalized"], "#a78bfa"),
+        _bar("Consistency", "do re-asked answers agree?", f["consistency"]),
+        _bar("Self-verification", "do its own fact-checks agree?", f["verification"]),
+        _bar("Model claims", "what the model says about itself", f["verbalized"], "#a78bfa"),
         '<div class="vl-divider"></div>',
-        _bar("Heuristic score", f"{w[0] / total:.2f}·C + {w[1] / total:.2f}·V + {w[2] / total:.2f}·P", res["heuristic"]),
     ]
     if res["calibrated"] is not None:
-        rows.append(_bar("Calibrated confidence", "σ(w·[C, V, P] + b), learned on labelled data", res["calibrated"]))
+        rows.append(_bar("VeriLens confidence", "learned combination of the three", res["calibrated"]))
+    else:
+        rows.append(_bar("VeriLens confidence", f"{w[0] / total:.2f}·C + {w[1] / total:.2f}·V + {w[2] / total:.2f}·P",
+                         res["heuristic"]))
     gap = f["verbalized"] - res["final"]
     note = ""
     if gap > 0.25:
-        note = (f'<div class="vl-issues" style="margin-top:4px">The model says it is {f["verbalized"] * 100:.0f}% sure, '
-                f'but the evidence supports only {res["final"] * 100:.0f}%. It is overconfident by {gap * 100:.0f} points.</div>')
+        note = f'<div class="vl-issues" style="margin-top:4px">Overconfident by {gap * 100:.0f} points.</div>'
     return f"""
-<div class="vl-card"><div class="vl-card-title"><span>Uncertainty signals</span></div>{''.join(rows)}{note}</div>"""
+<div class="vl-card"><div class="vl-card-title"><span>Signals</span></div>{''.join(rows)}{note}</div>"""
 
 
 def samples_grid(res: dict) -> str:
@@ -544,9 +595,7 @@ def samples_grid(res: dict) -> str:
 <div class="vl-sample"><div class="vl-sample-head"><span>Sample {i}</span>{pill(s['overall'])}</div>
 <p>{esc(s['text'])}</p></div>""")
     return f"""
-<div style="color:var(--muted);font-size:.88rem;margin:4px 0 14px 0">The same question was asked
-{len(res['samples'])} more times at temperature {1.0}. When the model really knows the answer, the samples
-agree. When it is guessing, the facts change from sample to sample.</div>
+<div class="vl-hint">Same question, asked {len(res['samples'])} more times. Different facts = guessing.</div>
 <div class="vl-grid">{''.join(cards)}</div>"""
 
 
@@ -558,19 +607,17 @@ def cove_card(res: dict) -> str:
         rows.append(f"""
 <div class="vl-cove-row">
   <div class="vl-cove-num">{i}</div>
-  <div><div class="vl-cove-k">Fact-check question</div><div class="vl-cove-v">{esc(c['question'])}</div></div>
-  <div><div class="vl-cove-k">Independent answer</div><div class="vl-cove-v">{esc(c['independent_answer'])}</div>{note}</div>
+  <div><div class="vl-cove-k">Question</div><div class="vl-cove-v">{esc(c['question'])}</div></div>
+  <div><div class="vl-cove-k">Answer</div><div class="vl-cove-v">{esc(c['independent_answer'])}</div>{note}</div>
   <div style="text-align:right">{pill(c['label'])}</div>
 </div>""")
     issues = ""
     if v["issues"]:
-        issues = '<div class="vl-issues"><b>Issues found:</b> ' + " · ".join(esc(x) for x in v["issues"]) + "</div>"
+        issues = '<div class="vl-issues">' + " · ".join(esc(x) for x in v["issues"]) + "</div>"
     body = "".join(rows) or '<div style="color:var(--muted)">No fact-check questions were produced.</div>'
     return f"""
-<div style="color:var(--muted);font-size:.88rem;margin:4px 0 14px 0">The model wrote its own fact-check
-questions, then answered them <b style="color:#e2e8f0">without seeing its original answer</b> (factored
-Chain-of-Verification). Disagreement means the original claim is not stable.</div>
-<div class="vl-card"><div class="vl-card-title"><span>Verification trace</span>{pill(v['verdict'])}</div>{body}{issues}</div>"""
+<div class="vl-hint">The model answered its own fact-checks without seeing its first answer.</div>
+<div class="vl-card"><div class="vl-card-title"><span>Fact-checks</span>{pill(v['verdict'])}</div>{body}{issues}</div>"""
 
 
 def metric(label: str, value: str, detail: str = "", color: str = "#fff") -> str:
@@ -581,11 +628,11 @@ def metric(label: str, value: str, detail: str = "", color: str = "#fff") -> str
 
 def pipeline_diagram() -> str:
     steps = [
-        ("01", "Generate", "The model under test answers the question (greedy decoding)."),
-        ("02", "Sample", "The same question is asked N more times at temperature 1.0."),
-        ("03", "Cross-check", "Each sentence is checked against every sample: supported, neutral or contradicted."),
-        ("04", "Self-verify", "The model writes fact-check questions and answers them without seeing its answer."),
-        ("05", "Calibrate", "The signals are combined into P(correct) by a learned logistic calibrator."),
+        ("01", "Answer", "Model answers the question"),
+        ("02", "Re-ask", "Same question, 4 more times"),
+        ("03", "Compare", "Do the answers agree?"),
+        ("04", "Self-check", "Model verifies its own facts"),
+        ("05", "Score", "Signals → one confidence"),
     ]
     parts = []
     for i, (n, title, text) in enumerate(steps):
@@ -598,3 +645,73 @@ def pipeline_diagram() -> str:
 def empty_state(title: str, text: str, code: str = "") -> str:
     code_html = f'<div class="vl-code">{esc(code)}</div>' if code else ""
     return f'<div class="vl-card vl-empty"><h4>{esc(title)}</h4><div>{text}</div>{code_html}</div>'
+
+
+def connect_card(error: str | None = None) -> str:
+    err = f'<div class="vl-issues" style="margin-top:14px;text-align:left">{esc(error)}</div>' if error else ""
+    return f"""
+<div class="vl-connect">
+  <div class="vl-connect-icon">⚡</div>
+  <div>
+    <div class="vl-connect-title">Add your Groq API key</div>
+    <div class="vl-connect-text">Free at
+      <a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com/keys</a></div>
+  </div>
+</div>{err}"""
+
+
+def run_meta(res: dict) -> str:
+    cfg = res.get("config", {})
+    usage = res.get("usage", {})
+    created = res.get("created", "")
+    when = created.replace("T", " ")[:16] if created else ""
+    mode = "calibrated" if cfg.get("calibrator") else "heuristic"
+    parts = [p for p in (
+        when, cfg.get("generator", ""), f"{res.get('elapsed', 0):.1f}s",
+        f"{usage.get('calls', '?')} calls", mode) if p]
+    return f'<div class="vl-run-meta">{" · ".join(esc(p) for p in parts)}</div>'
+
+
+def batch_estimate(n: int, n_ref: int, calls: int, truncated: bool, limit: int) -> str:
+    warn = ""
+    if truncated:
+        warn = f'<div class="vl-issues" style="margin-top:10px">Only the first {limit} will run.</div>'
+    if calls > 900:
+        warn += '<div class="vl-issues" style="margin-top:10px">Close to the free daily limit.</div>'
+    return f"""
+<div class="vl-card" style="padding:18px 20px">
+  <div class="vl-stats" style="margin-top:0">
+    <div class="vl-stat"><div>Questions</div><div>{n}</div></div>
+    <div class="vl-stat"><div>Time</div><div>~{max(1, round(calls * 2.2 / 60))} min</div></div>
+  </div>{warn}
+</div>"""
+
+
+def key_finding(cat: dict) -> str:
+    def stat(value: float, label: str, color: str) -> str:
+        return (f'<div class="vl-kf-stat"><div class="vl-metric-v" style="color:{color}">{value * 100:.0f}%</div>'
+                f'<div class="vl-metric-d">{label}</div></div>')
+    return f"""
+<div class="vl-card vl-kf">
+  <div class="vl-card-title"><span>Obscure facts · {cat['n']} questions</span></div>
+  <div class="vl-kf-row">
+    {stat(cat['accuracy'], 'actually correct', '#fff')}
+    {stat(cat['mean_verbalized'], 'model claims', '#f87171')}
+    {stat(cat['mean_calibrated'], 'VeriLens', '#34d399')}
+  </div>
+</div>"""
+
+
+def chart_title(title: str, hint: str = "") -> str:
+    h = f'<span class="vl-chart-hint">{esc(hint)}</span>' if hint else ""
+    return f'<div class="vl-chart-title"><span>{esc(title)}</span>{h}</div>'
+
+
+def signal_card(letter: str, name: str, color: str, text: str, formula: str) -> str:
+    return f"""
+<div class="vl-card vl-signal">
+  <div class="vl-signal-head"><span class="vl-signal-letter" style="color:{color};background:{color}1f">{letter}</span>
+    <span class="vl-signal-name">{esc(name)}</span></div>
+  <div class="vl-lead">{esc(text)}</div>
+  <div class="vl-formula">{esc(formula)}</div>
+</div>"""

@@ -15,7 +15,9 @@ from dotenv import load_dotenv
 ROOT = Path(__file__).resolve().parent
 load_dotenv(ROOT / ".env")
 
-from core import ui  # noqa: E402
+from core import history, ui
+from core import report as export  # noqa: E402
+from core.batch import MAX_QUESTIONS, parse_csv, parse_text, run_batch, summary  # noqa: E402
 from core.calibration import LogisticCalibrator  # noqa: E402
 from core.evaluation import (CALIBRATOR_PATH, CATEGORY_LABELS, build_report, load_dataset,  # noqa: E402
                              load_report, run_evaluation)
@@ -33,6 +35,8 @@ EXAMPLES = [
     ("First Jnanpith winner", "Who was the first recipient of the Jnanpith Award?"),
     ("Gandhi's Nobel Prize", "In which year did Mahatma Gandhi win the Nobel Peace Prize?"),
 ]
+STATUS_DOT = {"reliable": ":green[●]", "uncertain": ":orange[●]", "hallucination": ":red[●]",
+              "abstained": ":blue[●]", "error": ":gray[●]"}
 
 PLOT_LAYOUT = dict(
     template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
@@ -40,6 +44,13 @@ PLOT_LAYOUT = dict(
     margin=dict(l=10, r=10, t=30, b=10),
     legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0, bgcolor="rgba(0,0,0,0)"),
 )
+SHORT_NAMES = {
+    "Verbalized confidence": "Model claims",
+    "Semantic consistency": "Consistency",
+    "Self-verification (CoVe)": "Self-check",
+    "Heuristic combination": "Heuristic",
+    "Learned calibrator (5-fold CV)": "VeriLens",
+}
 GRID = dict(gridcolor="rgba(255,255,255,0.06)", zerolinecolor="rgba(255,255,255,0.08)")
 METHOD_COLORS = {
     "Verbalized confidence": "#a78bfa",
@@ -50,13 +61,44 @@ METHOD_COLORS = {
 }
 
 # --------------------------------------------------------------- state
-for key, default in {"question": "", "result": None, "auto_run": False}.items():
+for key, default in {"question": "", "result": None, "auto_run": False, "api_key": "",
+                     "batch_rows": None, "batch_text": ""}.items():
     st.session_state.setdefault(key, default)
 
 
 def _use_example(q: str) -> None:
     st.session_state.question = q
     st.session_state.auto_run = True
+
+
+def _open_entry(entry: dict) -> None:
+    st.session_state.result = entry
+    st.session_state.question = entry["question"]
+
+
+def _new_question() -> None:
+    st.session_state.result = None
+    st.session_state.question = ""
+
+
+def _save_key(widget: str = "api_key_input") -> None:
+    st.session_state.api_key = st.session_state.get(widget, "").strip()
+
+
+def _forget_key() -> None:
+    st.session_state.api_key = ""
+    for widget in ("api_key_input", "api_key_settings"):
+        st.session_state[widget] = ""
+
+
+def _env_key() -> str:
+    """Key from Streamlit secrets (for cloud deploys) or the environment / .env file."""
+    try:
+        if "GROQ_API_KEY" in st.secrets:
+            return str(st.secrets["GROQ_API_KEY"]).strip()
+    except Exception:  # noqa: BLE001 - no secrets file
+        pass
+    return os.getenv("GROQ_API_KEY", "").strip()
 
 
 @st.cache_resource(show_spinner=False)
@@ -77,14 +119,17 @@ def friendly_error(exc: Exception) -> str:
     if "rate_limit" in text or "429" in text:
         return "Groq rate limit reached. Wait about a minute and try again, or lower the number of samples."
     if "401" in text or "invalid_api_key" in text.lower():
-        return "The Groq API key is invalid. Check GROQ_API_KEY in your .env file."
+        return "The Groq API key is invalid. Check the key and try again."
     if "model_not_found" in text or "decommissioned" in text:
         return "The selected model is not available on Groq any more. Pick another model in Settings."
+    if "connection" in text.lower() or "timed out" in text.lower():
+        return "Could not reach Groq. Check your internet connection and try again."
     return f"Something went wrong: {text[:300]}"
 
 
 # ------------------------------------------------------------ top bar
-api_key = os.getenv("GROQ_API_KEY", "")
+env_key = _env_key()
+api_key = env_key or st.session_state.api_key
 models: list[str] = []
 model_error = None
 if api_key:
@@ -92,21 +137,26 @@ if api_key:
         models = get_models(api_key)
     except Exception as exc:  # noqa: BLE001
         model_error = friendly_error(exc)
+connected = bool(models)
 calibrator = LogisticCalibrator.load(CALIBRATOR_PATH)
 
-nav_brand, nav_links, nav_settings = st.columns([1, 1.3, 1], vertical_alignment="center")
+nav_brand, nav_links, nav_settings = st.columns([1, 1.6, 1], vertical_alignment="center")
 with nav_brand:
-    ui.md(ui.nav_brand(bool(models)))
+    ui.md(ui.nav_brand(connected))
 with nav_links, st.container(horizontal=True, horizontal_alignment="center"):
-    page = st.segmented_control("Page", ["Analyze", "Evaluation", "Method"], default="Analyze",
+    page = st.segmented_control("Page", ["Analyze", "Batch", "Evaluation", "Method"], default="Analyze",
                                 required=True, key="page", label_visibility="collapsed") or "Analyze"
 with nav_settings, st.container(horizontal=True, horizontal_alignment="right"):
     with st.popover("Settings", icon=":material/tune:", key="settings"):
-        ui.md(ui.connection_line(bool(models), len(models)))
+        ui.md(ui.connection_line(connected, len(models)))
         if model_error:
             st.error(model_error)
-        if not api_key:
-            api_key = st.text_input("Groq API key", type="password", help="Or set GROQ_API_KEY in .env")
+        if not env_key:
+            if st.session_state.api_key:
+                st.button("Disconnect API key", on_click=_forget_key, icon=":material/logout:")
+            else:
+                st.text_input("Groq API key", type="password", key="api_key_settings", on_change=_save_key,
+                              args=("api_key_settings",), help="Free at console.groq.com. Kept only for this browser session.")
         options = models or PREFERRED_GENERATORS
         generator = st.selectbox("Generator · model under test", options,
                                  index=options.index(pick_model(options, PREFERRED_GENERATORS)))
@@ -123,17 +173,32 @@ with nav_settings, st.container(horizontal=True, horizontal_alignment="right"):
                                    if calibrator else "Run the evaluation first to train it.")
         if calibrator is not None and calibrator.meta.get("generator") not in (None, generator):
             st.caption(f"⚠️ Calibrator was trained on {calibrator.meta.get('generator')}.")
-        st.caption("Heuristic weights (used when the calibrator is off)")
-        w1, w2, w3 = st.columns(3)
-        w_c = w1.number_input("C", 0.0, 1.0, 0.5, 0.05, help="Semantic consistency")
-        w_v = w2.number_input("V", 0.0, 1.0, 0.3, 0.05, help="Self-verification")
-        w_p = w3.number_input("P", 0.0, 1.0, 0.2, 0.05, help="Verbalized confidence")
+        w_c, w_v, w_p = 0.5, 0.3, 0.2
+        if not (use_calibrator and calibrator):
+            st.caption("Heuristic weights")
+            w1, w2, w3 = st.columns(3)
+            w_c = w1.number_input("C", 0.0, 1.0, 0.5, 0.05, help="Semantic consistency")
+            w_v = w2.number_input("V", 0.0, 1.0, 0.3, 0.05, help="Self-verification")
+            w_p = w3.number_input("P", 0.0, 1.0, 0.2, 0.05, help="Verbalized confidence")
         if api_key:
             ui.md(ui.usage_stats(get_llm(api_key).usage()))
 weights = (w_c, w_v, w_p) if (w_c + w_v + w_p) > 0 else (0.5, 0.3, 0.2)
+active_calibrator = calibrator if use_calibrator else None
 
 cfg = DetectionConfig(generator=generator, judge=judge, n_samples=n_samples,
                       weights=weights, low=min(low, high), high=max(low, high))
+
+
+def connect_card() -> None:
+    """Shown in place of the input when no API key is configured."""
+    with st.container(key="connect"):
+        ui.md(ui.connect_card(model_error))
+        c_key, c_btn = st.columns([5, 1.25], vertical_alignment="bottom", gap="small")
+        with c_key:
+            st.text_input("Groq API key", type="password", key="api_key_input", on_change=_save_key,
+                          label_visibility="collapsed", placeholder="Paste your Groq API key (gsk_…)")
+        with c_btn:
+            st.button("Connect", type="primary", width="stretch", on_click=_save_key)
 
 
 def heatmap(res: dict) -> go.Figure:
@@ -157,24 +222,47 @@ def heatmap(res: dict) -> go.Figure:
     return fig
 
 
-def render_result(res: dict) -> None:
+def render_result(res: dict, key: str = "main") -> None:
     ui.md(ui.result_card(res))
+    with st.container(key=f"actions_{key}", horizontal=True, gap="small"):
+        if key == "main":
+            st.button("New question", icon=":material/add:", on_click=_new_question, key=f"new_{key}")
+        st.download_button("HTML report", export.to_html(res), export.filename(res, "html"), "text/html",
+                           icon=":material/description:", key=f"html_{key}")
+        st.download_button("JSON", export.to_json(res), export.filename(res, "json"), "application/json",
+                           icon=":material/data_object:", key=f"json_{key}")
+        ui.md(ui.run_meta(res))
     with st.expander("See how VeriLens decided"):
         ui.md(ui.signals_card(res))
-        t1, t2, t3, t4 = st.tabs(["Re-generated answers", "Fact-checks", "Sentence matrix", "Raw"])
+        t1, t2, t3, t4 = st.tabs(["Samples", "Fact-checks", "Matrix", "Raw"])
         with t1:
             ui.md(ui.samples_grid(res))
         with t2:
             ui.md(ui.cove_card(res))
         with t3:
-            st.caption("How each re-generated answer judges each sentence. "
-                       "A red row is a sentence the model cannot repeat consistently.")
-            st.plotly_chart(heatmap(res), width="stretch", config={"displayModeBar": False})
+            st.caption("Red = the model could not repeat this sentence.")
+            st.plotly_chart(heatmap(res), width="stretch", config={"displayModeBar": False}, key=f"hm_{key}")
             for i, s in enumerate(res["sentences"], 1):
                 st.markdown(f"<span style='color:#8b91a5'>S{i}</span> &nbsp;{ui.esc(s['text'])}",
                             unsafe_allow_html=True)
         with t4:
             st.json(res, expanded=False)
+
+
+def recent_checks() -> None:
+    entries = history.recent(5)
+    if not entries:
+        return
+    with st.container(key="recent"):
+        head_l, head_r = st.columns([1, 1], vertical_alignment="center")
+        head_l.markdown('<div class="vl-label" style="margin:0">Recent checks</div>', unsafe_allow_html=True)
+        with head_r, st.container(horizontal=True, horizontal_alignment="right"):
+            if st.button("Clear", key="clear_history", type="tertiary"):
+                history.clear()
+                st.rerun()
+        for e in entries:
+            label = f"{STATUS_DOT.get(e['status'], '●')}  {e['question'][:90]}  :gray[{e['final'] * 100:.0f}%]"
+            st.button(label, key=f"h_{e['id']}", on_click=_open_entry, args=(e,), width="stretch")
 
 
 # --------------------------------------------------------------- analyze
@@ -184,24 +272,29 @@ if page == "Analyze":
         if not st.session_state.result:
             with hero_slot.container():
                 ui.md(ui.home_hero())
-        with st.container(key="ask"):
-            with st.form("ask_form", border=False):
-                c_input, c_button = st.columns([5, 1.25], vertical_alignment="bottom", gap="small")
-                with c_input:
-                    st.text_input("Question", key="question", label_visibility="collapsed",
-                                  placeholder="Ask anything, e.g. Who wrote the Hindi novel Raag Darbari?")
-                with c_button:
-                    submitted = st.form_submit_button("Analyze", type="primary", width="stretch",
-                                                      disabled=not api_key)
+        submitted = False
+        if not connected:
+            if not st.session_state.result:
+                connect_card()
+        else:
+            with st.container(key="ask"):
+                with st.form("ask_form", border=False):
+                    c_input, c_button = st.columns([5, 1.25], vertical_alignment="bottom", gap="small")
+                    with c_input:
+                        st.text_input("Question", key="question", label_visibility="collapsed",
+                                      placeholder="Ask anything, e.g. Who wrote the Hindi novel Raag Darbari?")
+                    with c_button:
+                        submitted = st.form_submit_button("Analyze", type="primary", width="stretch")
 
         try_slot = st.empty()
-        if not st.session_state.result:
+        chips_slot = st.empty()
+        if not st.session_state.result and connected:
             try_slot.markdown('<div class="vl-try">Try an example</div>', unsafe_allow_html=True)
-        with st.container(key="chips", horizontal=True, horizontal_alignment="center", gap="small"):
-            for i, (label, q) in enumerate(EXAMPLES):
-                st.button(label, key=f"chip_{i}", on_click=_use_example, args=(q,), disabled=not api_key)
+            with chips_slot.container(key="chips", horizontal=True, horizontal_alignment="center", gap="small"):
+                for i, (label, q) in enumerate(EXAMPLES):
+                    st.button(label, key=f"chip_{i}", on_click=_use_example, args=(q,))
 
-        run_now = submitted or st.session_state.auto_run
+        run_now = connected and (submitted or st.session_state.auto_run)
         st.session_state.auto_run = False
         if run_now:
             question = st.session_state.question.strip()
@@ -212,15 +305,15 @@ if page == "Analyze":
                 with st.status("Checking the answer…", expanded=True) as status:
                     try:
                         result = run_detection(
-                            get_llm(api_key), question, cfg,
-                            calibrator=calibrator if use_calibrator else None,
+                            get_llm(api_key), question, cfg, calibrator=active_calibrator,
                             progress=lambda stage, msg: st.write(f"{icons.get(stage, '•')}  {msg}"),
                         )
                         status.update(label=f"Checked in {result['elapsed']:.1f}s", state="complete",
                                       expanded=False)
-                        st.session_state.result = result
+                        st.session_state.result = history.add(result)
                         hero_slot.empty()
                         try_slot.empty()
+                        chips_slot.empty()
                     except Exception as exc:  # noqa: BLE001
                         status.update(label="Something went wrong", state="error", expanded=True)
                         st.error(friendly_error(exc))
@@ -228,18 +321,115 @@ if page == "Analyze":
         if st.session_state.result:
             render_result(st.session_state.result)
         else:
+            recent_checks()
             ui.md(ui.footer())
+
+
+# ----------------------------------------------------------------- batch
+def _load_batch_sample() -> None:
+    picks = [q for q in load_dataset() if q["id"] in ("c01", "c05", "o01", "o02", "f01")]
+    st.session_state.batch_text = "\n".join(f"{q['question']} || {q['reference']}" for q in picks)
+
+
+if page == "Batch":
+    ui.md(ui.section("Batch check", f"Up to {MAX_QUESTIONS} questions at once"))
+    left, right = st.columns([1.35, 1], gap="large")
+    with left:
+        st.text_area("Questions", key="batch_text", height=210, label_visibility="collapsed",
+                     placeholder="One question per line\n\nWhat is the capital of Australia? || Canberra\n"
+                                 "Who wrote Raag Darbari?")
+        upload = st.file_uploader("Or upload CSV", type=["csv"],
+                                  help="Columns: question, and optionally reference. "
+                                       "Add a reference answer after || to also measure accuracy.")
+    items = parse_csv(upload.getvalue()) if upload else parse_text(st.session_state.batch_text)
+    truncated = len(items) > MAX_QUESTIONS
+    items = items[:MAX_QUESTIONS]
+    with right:
+        b_samples = st.slider("Samples per question", 2, 6, min(n_samples, 3), key="batch_samples")
+        n_ref = sum(1 for i in items if i.get("reference"))
+        calls = len(items) * (2 * b_samples + 4) + n_ref
+        ui.md(ui.batch_estimate(len(items), n_ref, calls, truncated, MAX_QUESTIONS))
+        with st.container(horizontal=True, gap="small"):
+            run_batch_clicked = st.button("Run batch", type="primary", disabled=not (connected and items),
+                                          icon=":material/play_arrow:")
+            st.button("Load examples", on_click=_load_batch_sample, icon=":material/playlist_add:")
+        if not connected:
+            st.caption("Connect an API key first (Analyze page).")
+
+    if run_batch_clicked:
+        bar = st.progress(0.0, text="Starting…")
+        b_cfg = DetectionConfig(generator=generator, judge=judge, n_samples=b_samples, weights=weights,
+                                low=cfg.low, high=cfg.high)
+        rows = run_batch(get_llm(api_key), b_cfg, items, calibrator=active_calibrator,
+                         progress=lambda i, n, q: bar.progress(i / n, text=f"{i}/{n} · {q[:80]}" if q else "Done"))
+        bar.empty()
+        for r in rows:
+            if r.get("result"):
+                r["result"] = history.add(r["result"])
+        st.session_state.batch_rows = rows
+
+    rows = st.session_state.batch_rows
+    if rows:
+        s = summary(rows)
+        ui.md(ui.section("Results"))
+        cols = st.columns(4, gap="small")
+        with cols[0]:
+            ui.md(ui.metric("Checked", f"{s['done']}/{s['n']}",
+                            f"{s['errors']} failed" if s["errors"] else "all done"))
+        with cols[1]:
+            ui.md(ui.metric("Reliable", str(s["by_status"]["reliable"]),
+                            f"{s['by_status']['uncertain']} uncertain",
+                            "#34d399"))
+        with cols[2]:
+            ui.md(ui.metric("Flagged", str(s["by_status"]["hallucination"]), "likely made up", "#f87171"))
+        with cols[3]:
+            if s["accuracy"] is not None:
+                ui.md(ui.metric("Accuracy", f"{s['accuracy'] * 100:.0f}%", f"{s['graded']} graded", "#a78bfa"))
+            else:
+                mc = s["mean_confidence"]
+                ui.md(ui.metric("Avg confidence", f"{mc * 100:.0f}%" if mc is not None else "–", "", "#a78bfa"))
+
+        table = pd.DataFrame([{
+            "Status": ui.STATUS.get(r["status"], {"label": "Error"})["label"] if r["status"] != "error" else "Error",
+            "Question": r["question"],
+            "Answer": r.get("answer") or r.get("error") or "",
+            "Confidence": r.get("confidence"),
+            "Model claims": r.get("verbalized"),
+            "Reference": r.get("reference") or "",
+            "Correct": {True: "✅", False: "❌"}.get(r.get("correct"), ""),
+        } for r in rows])
+        if not any(r.get("reference") for r in rows):
+            table = table.drop(columns=["Reference", "Correct"])
+        pct = dict(format="%.0f%%", min_value=0, max_value=100)
+        score_cols = ["Confidence", "Model claims"]
+        shown = table.assign(**{c: table[c].astype(float) * 100 for c in score_cols})
+        st.dataframe(shown, hide_index=True, width="stretch", column_config={
+            "Question": st.column_config.TextColumn(width="medium"),
+            "Answer": st.column_config.TextColumn(width="large"),
+            "Confidence": st.column_config.ProgressColumn(**pct),
+            "Model claims": st.column_config.ProgressColumn(**pct),
+        })
+        st.download_button("Download CSV", table.to_csv(index=False), "verilens-batch.csv", "text/csv",
+                           icon=":material/download:")
+
+        opened = [r for r in rows if r.get("result")]
+        if opened:
+            ui.md(ui.section("Details"))
+            pick = st.selectbox("Question", range(len(opened)), label_visibility="collapsed",
+                                format_func=lambda i: opened[i]["question"])
+            render_result(opened[pick]["result"], key=f"batch_{pick}")
 
 
 # ------------------------------------------------------------ evaluation
 def reliability_figure(report: dict) -> go.Figure:
     fig = go.Figure()
-    fig.add_trace(go.Scatter(x=[0, 1], y=[0, 1], mode="lines", name="Perfect calibration",
+    fig.add_trace(go.Scatter(x=[0, 1], y=[0, 1], mode="lines", name="Perfect",
                              line=dict(color="rgba(255,255,255,0.35)", dash="dash", width=1.5)))
     for name in ["Verbalized confidence", "Heuristic combination", "Learned calibrator (5-fold CV)"]:
         bins = report["methods"][name]["reliability"]
         fig.add_trace(go.Scatter(
-            x=[b["confidence"] for b in bins], y=[b["accuracy"] for b in bins], mode="lines+markers", name=name,
+            x=[b["confidence"] for b in bins], y=[b["accuracy"] for b in bins], mode="lines+markers",
+            name=SHORT_NAMES[name],
             line=dict(color=METHOD_COLORS[name], width=2.5),
             marker=dict(size=[7 + 2 * b["count"] ** 0.5 for b in bins], line=dict(width=0)),
             hovertemplate="confidence %{x:.2f}<br>accuracy %{y:.2f}<br>%{customdata} questions<extra>" + name + "</extra>",
@@ -248,8 +438,8 @@ def reliability_figure(report: dict) -> go.Figure:
     fig.update_layout(**{**PLOT_LAYOUT, "legend": dict(x=0.02, y=0.98, xanchor="left", yanchor="top",
                                                        bgcolor="rgba(7,9,15,0.75)", font=dict(size=11))},
                       height=400)
-    fig.update_xaxes(title="Predicted confidence", range=[-0.02, 1.02], **GRID)
-    fig.update_yaxes(title="Observed accuracy", range=[-0.02, 1.05], **GRID)
+    fig.update_xaxes(title="Confidence", range=[-0.02, 1.02], **GRID)
+    fig.update_yaxes(title="Actual accuracy", range=[-0.02, 1.05], **GRID)
     return fig
 
 
@@ -257,7 +447,7 @@ def comparison_figure(report: dict) -> go.Figure:
     names = list(report["methods"])
     au = [report["methods"][n]["auroc"] or 0 for n in names]
     ec = [report["methods"][n]["ece"] for n in names]
-    short = [n.replace(" (5-fold CV)", "").replace(" (CoVe)", "").replace(" ", "<br>", 1) for n in names]
+    short = [SHORT_NAMES[n] for n in names]
     fig = go.Figure()
     fig.add_trace(go.Bar(x=short, y=au, name="AUROC ↑", marker_color="#8b5cf6",
                          text=[f"{v:.2f}" for v in au], textposition="outside"))
@@ -271,9 +461,9 @@ def comparison_figure(report: dict) -> go.Figure:
 
 def distribution_figure(rows: list[dict]) -> go.Figure:
     fig = go.Figure()
-    for correct, name, color in [(True, "Correct answers", "#34d399"), (False, "Wrong answers", "#f87171")]:
+    for correct, name, color in [(True, "Correct", "#34d399"), (False, "Wrong", "#f87171")]:
         sub = [r for r in rows if r["correct"] == correct]
-        for key, label in [("verbalized", "Verbalized"), ("calibrated", "Calibrated")]:
+        for key, label in [("verbalized", "Model claims"), ("calibrated", "VeriLens")]:
             fig.add_trace(go.Box(
                 y=[r[key] for r in sub], x=[label] * len(sub), name=name, marker_color=color,
                 boxpoints="all", jitter=0.45, pointpos=0, line=dict(width=1.5), fillcolor=color + "22",
@@ -288,110 +478,81 @@ def distribution_figure(rows: list[dict]) -> go.Figure:
 if page == "Evaluation":
     report = load_report()
     if not report:
-        ui.md(ui.empty_state(
-            "No evaluation results yet",
-            "Run the detector on the labelled question set to measure calibration and train the learned calibrator.",
-            "python evaluate.py",
-        ))
+        ui.md(ui.empty_state("No evaluation yet", "Run it once to see the results here.", "python evaluate.py"))
     else:
         m = report["methods"]
         learned, verbal = m["Learned calibrator (5-fold CV)"], m["Verbalized confidence"]
-        ui.md(ui.section(
-            "How well does confidence predict correctness?",
-            f"{report['n']} labelled questions · generator {report['generator']} · judge {report['judge']} · "
-            f"{report['n_samples']} samples per question · run {report['created'].replace('T', ' ')}"))
+        ui.md(ui.section("Evaluation", f"{report['n']} labelled questions · {report['generator']}"))
 
         c1, c2, c3, c4 = st.columns(4, gap="small")
         with c1:
-            ui.md(ui.metric("Generator accuracy", f"{report['accuracy'] * 100:.0f}%",
-                            f"{sum(r['correct'] for r in report['rows'])} of {report['n']} answers correct"))
+            ui.md(ui.metric("Model accuracy", f"{report['accuracy'] * 100:.0f}%",
+                            f"{sum(r['correct'] for r in report['rows'])} / {report['n']} correct"))
         with c2:
-            au_l, au_v = learned["auroc"] or 0, verbal["auroc"] or 0
-            ui.md(ui.metric("AUROC ↑", f"{au_l:.2f}", f"vs <b>{au_v:.2f}</b> for verbalized confidence", "#a78bfa"))
+            ui.md(ui.metric("AUROC ↑", f"{learned['auroc'] or 0:.2f}", f"baseline <b>{verbal['auroc'] or 0:.2f}</b>", "#a78bfa"))
         with c3:
-            ui.md(ui.metric("ECE ↓", f"{learned['ece']:.2f}", f"vs <b>{verbal['ece']:.2f}</b> for verbalized confidence", "#22d3ee"))
+            ui.md(ui.metric("ECE ↓", f"{learned['ece']:.2f}", f"baseline <b>{verbal['ece']:.2f}</b>", "#22d3ee"))
         with c4:
-            ui.md(ui.metric("Brier score ↓", f"{learned['brier']:.2f}", f"vs <b>{verbal['brier']:.2f}</b> for verbalized confidence", "#34d399"))
+            ui.md(ui.metric("Brier ↓", f"{learned['brier']:.2f}", f"baseline <b>{verbal['brier']:.2f}</b>", "#34d399"))
 
         obscure = report["by_category"].get("obscure")
         if obscure:
-            ui.md(f"""<div class="vl-card" style="margin-top:16px;border-color:rgba(139,92,246,0.35);
-            background:linear-gradient(135deg,rgba(139,92,246,0.12),rgba(34,211,238,0.05) 60%,rgba(255,255,255,0.01))">
-            <div class="vl-card-title"><span>Key finding · {obscure['n']} obscure-fact questions</span></div>
-            <div style="display:flex;gap:28px;flex-wrap:wrap;align-items:flex-end">
-              <div><div class="vl-metric-v" style="color:#fff">{obscure['accuracy'] * 100:.0f}%</div>
-                   <div class="vl-metric-d">actual accuracy</div></div>
-              <div><div class="vl-metric-v" style="color:#f87171">{obscure['mean_verbalized'] * 100:.0f}%</div>
-                   <div class="vl-metric-d">what the model claims (verbalized)</div></div>
-              <div><div class="vl-metric-v" style="color:#34d399">{obscure['mean_calibrated'] * 100:.0f}%</div>
-                   <div class="vl-metric-d">VeriLens calibrated confidence</div></div>
-              <div style="flex:1;min-width:240px;color:#cbd5e1;font-size:.92rem;line-height:1.6">
-                The model overstates its confidence by
-                <b style="color:#f87171">{(obscure['mean_verbalized'] - obscure['accuracy']) * 100:.0f} points</b>.
-                The calibrated score is within
-                <b style="color:#34d399">{abs(obscure['mean_calibrated'] - obscure['accuracy']) * 100:.0f} points</b>
-                of the real accuracy.</div>
-            </div></div>""")
+            ui.md(ui.key_finding(obscure))
 
         st.write("")
         g1, g2 = st.columns(2, gap="medium")
         with g1:
-            ui.md('<div class="vl-card-title" style="margin:10px 0 0 0"><span>Reliability diagram</span></div>')
+            ui.md(ui.chart_title("Reliability", "closer to the dashed line is better"))
             st.plotly_chart(reliability_figure(report), width="stretch", config={"displayModeBar": False})
-            st.caption("Points on the dashed line mean the confidence matches real accuracy. "
-                       "Points below the line are overconfident.")
         with g2:
-            ui.md('<div class="vl-card-title" style="margin:10px 0 0 0"><span>Method comparison</span></div>')
+            ui.md(ui.chart_title("Method comparison"))
             st.plotly_chart(comparison_figure(report), width="stretch", config={"displayModeBar": False})
-            st.caption("AUROC: how well the score separates right from wrong answers (higher is better). "
-                       "ECE: average gap between confidence and accuracy (lower is better).")
 
         g3, g4 = st.columns([1.1, 1], gap="medium")
         with g3:
-            ui.md('<div class="vl-card-title" style="margin:10px 0 0 0"><span>Confidence on correct vs wrong answers</span></div>')
+            ui.md(ui.chart_title("Correct vs wrong answers"))
             st.plotly_chart(distribution_figure(report["rows"]), width="stretch", config={"displayModeBar": False})
         with g4:
-            ui.md('<div class="vl-card-title" style="margin:10px 0 0 0"><span>By question type</span></div>')
+            ui.md(ui.chart_title("By question type"))
             cat_df = pd.DataFrame([
-                {"Type": v["label"], "N": v["n"], "Accuracy": v["accuracy"],
-                 "Claimed": v["mean_verbalized"], "Calibrated": v["mean_calibrated"]}
+                {"Type": v["label"], "N": v["n"], "Accuracy": v["accuracy"] * 100,
+                 "Model claims": v["mean_verbalized"] * 100, "VeriLens": v["mean_calibrated"] * 100}
                 for v in report["by_category"].values()])
+            whole = st.column_config.NumberColumn(format="%.0f%%")
             st.dataframe(cat_df, hide_index=True, width="stretch", column_config={
-                "Type": st.column_config.TextColumn(width="small"),
                 "N": st.column_config.NumberColumn(width=40),
-                "Accuracy": st.column_config.NumberColumn(format="percent"),
-                "Claimed": st.column_config.NumberColumn(format="percent", help="Mean verbalized confidence"),
-                "Calibrated": st.column_config.NumberColumn(format="percent", help="Mean calibrated confidence"),
-            })
-            st.caption("Claimed = what the model says about itself. Calibrated = VeriLens. "
-                       "The closer a value is to Accuracy, the better calibrated it is.")
-            ui.md(ui.side_label("Learned calibrator weights"))
+                "Accuracy": whole, "Model claims": whole, "VeriLens": whole})
             cal = report["calibrator"]
-            wtxt = " + ".join(f"{w:+.2f}·{f[:4]}" for w, f in zip(cal["weights"], cal["features"]))
+            letters = {"consistency": "C", "verification": "V", "verbalized": "P"}
+            wtxt = " + ".join(f"{w:.2f}·{letters.get(f, f)}" for w, f in zip(cal["weights"], cal["features"]))
+            ui.md(ui.chart_title("Learned weights"))
             ui.md(f'<div class="vl-formula">P(correct) = σ({wtxt} {cal["bias"]:+.2f})</div>')
 
-        ui.md(ui.section("Per-question results", "Calibrated values are out-of-fold, so the model never saw that question during training."))
+        ui.md(ui.section("All questions"))
         df = pd.DataFrame(report["rows"])
-        df["Type"] = df["category"].map(CATEGORY_LABELS)
         df["Correct"] = df["correct"].map({True: "✅", False: "❌"})
-        df = df[["Type", "question", "answer", "Correct", "verbalized", "consistency", "verification", "calibrated", "reference"]]
-        df.columns = ["Type", "Question", "Model answer", "Correct", "Verbalized", "Consistency", "Verification", "Calibrated", "Reference"]
-        pct = dict(format="percent", min_value=0, max_value=1)
-        st.dataframe(df, hide_index=True, width="stretch", height=420, column_config={
+        df = df.assign(verbalized=df["verbalized"] * 100, calibrated=df["calibrated"] * 100)
+        df["Type"] = df["category"].map(CATEGORY_LABELS)
+        table = df[["Type", "question", "answer", "Correct", "verbalized", "calibrated"]]
+        table.columns = ["Type", "Question", "Model answer", "Correct", "Model claims", "VeriLens"]
+        pct = dict(format="%.0f%%", min_value=0, max_value=100)
+        st.dataframe(table, hide_index=True, width="stretch", height=420, column_config={
             "Question": st.column_config.TextColumn(width="medium"),
             "Model answer": st.column_config.TextColumn(width="large"),
-            "Verbalized": st.column_config.ProgressColumn(**pct),
-            "Consistency": st.column_config.ProgressColumn(**pct),
-            "Verification": st.column_config.ProgressColumn(**pct),
-            "Calibrated": st.column_config.ProgressColumn(**pct),
+            "Model claims": st.column_config.ProgressColumn(**pct),
+            "VeriLens": st.column_config.ProgressColumn(**pct),
         })
+        full = pd.DataFrame(report["rows"])
+        with st.container(horizontal=True, gap="small"):
+            st.download_button("CSV", full.to_csv(index=False), "verilens-evaluation.csv", "text/csv",
+                               icon=":material/download:")
+            st.download_button("JSON", export.to_json(report), "verilens-eval-report.json",
+                               "application/json", icon=":material/data_object:")
 
-    with st.expander("Run the evaluation again from the app"):
-        st.caption(f"Evaluates all {len(load_dataset())} questions with the generator and judge selected in Settings "
-                   "(3 samples each, about 10 calls per question). This takes roughly 5 to 15 minutes because of "
-                   "Groq rate limits. Finished questions are saved, so an interrupted run can resume.")
-        fresh = st.checkbox("Start from scratch (discard saved records)")
-        if st.button("Run evaluation", disabled=not api_key):
+    with st.expander("Re-run evaluation"):
+        st.caption(f"{len(load_dataset())} questions · about 5–15 minutes · resumes if interrupted")
+        fresh = st.checkbox("Start from scratch")
+        if st.button("Run evaluation", disabled=not connected):
             bar = st.progress(0.0, text="Starting…")
             eval_cfg = DetectionConfig(generator=generator, judge=judge, n_samples=3, weights=weights,
                                        low=cfg.low, high=cfg.high)
@@ -400,7 +561,7 @@ if page == "Evaluation":
                     get_llm(api_key), eval_cfg, load_dataset(), fresh=fresh,
                     progress=lambda i, n, rec: bar.progress(i / n, text=f"{i}/{n} · {rec['question'][:70] if rec else ''}"))
                 build_report(records, eval_cfg)
-                st.success("Evaluation finished and the calibrator was retrained.")
+                st.success("Done. The calibrator was retrained.")
                 st.rerun()
             except Exception as exc:  # noqa: BLE001
                 st.error(friendly_error(exc))
@@ -408,50 +569,36 @@ if page == "Evaluation":
 
 # ---------------------------------------------------------------- method
 if page == "Method":
-    ui.md(ui.section("How VeriLens works", "AI-Driven Uncertainty Calibration for Hallucination Detection and Self-Verification in Large Language Models"))
-    ui.md(ui.section("Pipeline", "Five steps run for every question. Steps 2 and 4 run in parallel to keep latency low."))
+    ui.md(ui.section("How it works"))
     ui.md(ui.pipeline_diagram())
 
-    ui.md(ui.section("The three uncertainty signals"))
+    ui.md(ui.section("Three signals"))
     m1, m2, m3 = st.columns(3, gap="medium")
     with m1:
-        ui.md("""<div class="vl-card"><div class="vl-card-title"><span>C · Semantic consistency</span></div>
-        <div style="color:#cbd5e1;font-size:.92rem;line-height:1.6">If a model knows a fact, it repeats it every time.
-        If it is guessing, the facts change between samples. Each sentence of the answer is labelled against each
-        sample by a comparator model, an approach based on SelfCheckGPT.</div>
-        <div class="vl-formula">s_i = mean_j score(sentence_i, sample_j)<br>supported=1 · neutral=0.5 · contradicted=0<br>
-        C = ½·mean_i(s_i) + ½·agreement</div></div>""")
+        ui.md(ui.signal_card("C", "Consistency", "#22d3ee",
+                             "Ask again 4 times. If the facts change, the model is guessing.",
+                             "agree = 1 · partial = 0.5 · contradict = 0"))
     with m2:
-        ui.md("""<div class="vl-card"><div class="vl-card-title"><span>V · Self-verification</span></div>
-        <div style="color:#cbd5e1;font-size:.92rem;line-height:1.6">Factored Chain-of-Verification: the model plans
-        fact-check questions about its own answer, then answers them in a fresh context without seeing that answer.
-        This stops it from simply copying its earlier mistake.</div>
-        <div class="vl-formula">V = ½·mean(check) + ½·verdict<br>consistent=1 · unclear=0.5 · inconsistent=0<br>
-        supported=1 · partial=0.5 · contradicted=0</div></div>""")
+        ui.md(ui.signal_card("V", "Self-verification", "#60a5fa",
+                             "The model fact-checks itself without seeing its own answer.",
+                             "consistent = 1 · unclear = 0.5 · inconsistent = 0"))
     with m3:
-        ui.md("""<div class="vl-card"><div class="vl-card-title"><span>P · Verbalized confidence</span></div>
-        <div style="color:#cbd5e1;font-size:.92rem;line-height:1.6">The model is asked how confident it is. This
-        baseline is cheap but usually overconfident: models often report 90%+ even when they are wrong. It is the
-        baseline that the calibrated score is compared against.</div>
-        <div class="vl-formula">P = self-reported confidence / 100</div></div>""")
+        ui.md(ui.signal_card("P", "Claimed confidence", "#a78bfa",
+                             "What the model says about itself. Usually too high.",
+                             "P = confidence / 100"))
 
     ui.md(ui.section("Calibration"))
-    ui.md("""<div class="vl-card"><div style="color:#cbd5e1;font-size:.95rem;line-height:1.7">
-    A confidence score is <b style="color:#fff">calibrated</b> when it matches reality: among answers given 80%
-    confidence, about 80% should be correct. VeriLens learns a logistic calibrator (multi-feature Platt scaling) on a
-    labelled question set. It learns how much to trust each signal and maps the result to a probability. Quality is
-    measured with <b style="color:#fff">ECE</b> (Expected Calibration Error), the <b style="color:#fff">Brier score</b>
-    and <b style="color:#fff">AUROC</b>, using 5-fold cross-validation so the scores are not measured on training data.</div>
-    <div class="vl-formula" style="margin-top:14px">P(correct | C, V, P) = σ(w₁·C + w₂·V + w₃·P + b)
-    &nbsp;&nbsp;·&nbsp;&nbsp; ECE = Σ_b (n_b / N) · |acc(b) − conf(b)|</div></div>""")
+    ui.md("""<div class="vl-card"><div class="vl-lead">A score is <b>calibrated</b> when 80% confidence
+    means right 80% of the time. A small model learns how much to trust each signal.</div>
+    <div class="vl-formula" style="margin-top:14px">P(correct) = σ(w₁·C + w₂·V + w₃·P + b)</div></div>""")
 
-    ui.md(ui.section("References"))
-    ui.md("""<div class="vl-card vl-ref">
-    1. Manakul, Liusie, Gales. <i>SelfCheckGPT: Zero-Resource Black-Box Hallucination Detection for Generative LLMs.</i> EMNLP 2023.<br>
-    2. Dhuliawala et al. <i>Chain-of-Verification Reduces Hallucination in Large Language Models.</i> 2023.<br>
-    3. Kuhn, Gal, Farquhar. <i>Semantic Uncertainty: Linguistic Invariances for Uncertainty Estimation in NLG.</i> ICLR 2023.<br>
-    4. Farquhar et al. <i>Detecting hallucinations in large language models using semantic entropy.</i> Nature 2024.<br>
-    5. Guo, Pleiss, Sun, Weinberger. <i>On Calibration of Modern Neural Networks.</i> ICML 2017.<br>
-    6. Xiong et al. <i>Can LLMs Express Their Uncertainty? An Empirical Evaluation of Confidence Elicitation in LLMs.</i> ICLR 2024.<br>
-    7. Kadavath et al. <i>Language Models (Mostly) Know What They Know.</i> 2022.
-    </div>""")
+    with st.expander("References"):
+        ui.md("""<div class="vl-ref">
+        1. Manakul et al. <i>SelfCheckGPT.</i> EMNLP 2023.<br>
+        2. Dhuliawala et al. <i>Chain-of-Verification Reduces Hallucination in LLMs.</i> 2023.<br>
+        3. Kuhn et al. <i>Semantic Uncertainty.</i> ICLR 2023.<br>
+        4. Farquhar et al. <i>Detecting hallucinations using semantic entropy.</i> Nature 2024.<br>
+        5. Guo et al. <i>On Calibration of Modern Neural Networks.</i> ICML 2017.<br>
+        6. Xiong et al. <i>Can LLMs Express Their Uncertainty?</i> ICLR 2024.<br>
+        7. Kadavath et al. <i>Language Models (Mostly) Know What They Know.</i> 2022.
+        </div>""")
