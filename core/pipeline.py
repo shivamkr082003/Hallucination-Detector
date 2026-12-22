@@ -251,6 +251,7 @@ def run_detection(
         "final": final,
         "status": classify(final, verdict, consistency, cfg),
         "config": {"generator": cfg.generator, "judge": cfg.judge, "n_samples": cfg.n_samples,
+                   "sample_temperature": cfg.sample_temperature,
                    "weights": list(cfg.weights), "low": cfg.low, "high": cfg.high,
                    "calibrator": bool(calibrator)},
         "timings": timings,

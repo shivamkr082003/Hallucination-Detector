@@ -1,0 +1,9 @@
+[project]
+name = "verilens"
+version = "1.0.0"
+description = "AI-driven uncertainty calibration for hallucination detection and self-verification in LLMs"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
