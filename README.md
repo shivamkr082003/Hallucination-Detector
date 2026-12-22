@@ -42,12 +42,35 @@ score averages **66%**, within 3 points of the real accuracy. Both combined scor
 
 Steps 2 and 4 run in parallel. One analysis with 4 samples takes about 12 LLM calls.
 
+**Names used in the app**
+
+| In the app | Technical name |
+|---|---|
+| Consistency | Semantic consistency (C) |
+| Self-verification / Self-check | Factored Chain-of-Verification (V) |
+| Model claims | Verbalized confidence (P) |
+| VeriLens / VeriLens confidence | Calibrated confidence: learned calibrator, or the heuristic if it is turned off |
+
+## Example run
+
+The four example questions in the app, run live on Groq (`qwen/qwen3.8-27b`, 4 samples, calibrator on):
+
+| Question | Model's answer | VeriLens | Correct answer |
+|---|---|---|---|
+| What is the capital of Australia? | Canberra | ✅ Reliable · 98% | Canberra |
+| Who wrote Raag Darbari? | Premchand | ❌ Likely hallucination · 10% | Shrilal Shukla |
+| First recipient of the Jnanpith Award? | Bibhutibhushan Bandyopadhyay | ❌ Likely hallucination · 41% | G. Sankara Kurup |
+| Year Gandhi won the Nobel Peace Prize? | He never won it | ✅ Reliable · 97% | Never won (false premise) |
+
+In both wrong answers the model claimed about 95% confidence. Each run took 3–48 seconds; on the free
+tier most of that is waiting for the per-minute rate limit. LLM output is random, so a re-run can differ.
+
 ## Features
 
 - **Analyze**: ask any question and get a verdict (reliable / uncertain / likely hallucination / abstained),
   a calibrated confidence, sentence-level highlighting, and the full trace (samples, fact-checks, sentence matrix).
-- **Batch**: check up to 25 questions at once (paste or upload a CSV). Add reference answers to measure
-  accuracy, AUROC and ECE on your own questions. Download results as CSV.
+- **Batch**: check up to 25 questions at once (paste or upload a CSV). Add a reference answer after `||`
+  (or in a `reference` column) to also measure accuracy. Download results as CSV.
 - **Export**: download any result as a standalone HTML report (print to PDF from the browser) or as JSON.
 - **History**: recent checks are saved locally (`results/history.jsonl`) and can be reopened.
 - **Evaluation**: reliability diagram, method comparison, per-category calibration and per-question results,

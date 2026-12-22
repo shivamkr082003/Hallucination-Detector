@@ -26,8 +26,8 @@ Mera system detect karta hai ki answer pe kitna bharosa kiya jaa sakta hai, aur 
 **3. Main moment: "Who wrote Raag Darbari?" chip (2 min)**
 - Model galat author bolega (sahi answer: Shrilal Shukla). Result: **Likely hallucination**, sentence red.
 - Ye cheezein point karke dikhao:
-  - Result card par red strip "Model claimed 95% → evidence supports ~10%": "Model khud ko ~95% sure bol raha hai, par evidence sirf ~10% support karta hai. Ye *overconfidence* hai, isliye calibration zaroori hai."
-  - **"See how VeriLens decided"** kholo, phir **Re-generated answers** tab: "Har baar alag author aa raha hai, matlab model guess kar raha hai."
+  - Result card par red strip "Model claimed 95% → actually 10%": "Model khud ko ~95% sure bol raha hai, par evidence sirf ~10% support karta hai. Ye *overconfidence* hai, isliye calibration zaroori hai."
+  - **"See how VeriLens decided"** kholo, phir **Samples** tab: "Har baar alag author aa raha hai, matlab model guess kar raha hai."
   - **Fact-checks** tab: "Model ne apne answer ko bina dekhe fact-check kiya aur alag answer diya."
 - Note: LLM random hota hai, toh har baar exact same output nahi aayega. Kabhi model sahi bhi bol sakta hai. Tab "First Jnanpith winner" chip try karo.
 
@@ -36,16 +36,16 @@ Mera system detect karta hai ki answer pe kitna bharosa kiya jaa sakta hai, aur 
 
 **4b. Export (20 sec)**: result ke neeche **HTML report** dabao. "Ye ek standalone report hai, browser se PDF bhi ban jaati hai."
 
-**4c. Upar "Batch" (45 sec)**: **Load sample questions** → **Run batch** (~2 min lagta hai, isliye pehle se chala ke rakh sakte ho).
+**4c. Upar "Batch" (45 sec)**: **Load examples** → **Run batch** (~2 min lagta hai, isliye pehle se chala ke rakh sakte ho).
 "Apne khud ke questions aur sahi answers do, aur ye accuracy, AUROC aur ECE nikaal deta hai."
 
 **5. Upar "Evaluation" par click karo (1.5 min)**
 - "60 labelled questions par test kiya: well-known, obscure aur false-premise."
-- **Key finding card**: "Obscure facts par model 63% sahi hai, par khud ko 92% sure bolta hai. VeriLens ~66% deta hai, jo asli accuracy ke paas hai."
-- **Reliability diagram**: "Dashed line perfect calibration hai. Verbalized confidence line ke neeche hai, yaani overconfident. Mera calibrated score line ke paas hai."
+- **"Obscure facts · 38 questions" card** (3 numbers: actually correct / model claims / VeriLens): "Obscure facts par model 63% sahi hai, par khud ko 92% sure bolta hai. VeriLens ~66% deta hai, jo asli accuracy ke paas hai."
+- **Reliability diagram**: "Dashed line perfect calibration hai. Purple "Model claims" line neeche hai, yaani overconfident. Green "VeriLens" line paas hai."
 - **ECE / AUROC cards**: "Mera calibrator model ke self-reported confidence se better hai."
 
-**6. Upar "Method" (30 sec)**: pipeline diagram aur references dikhao.
+**6. Upar "Method" (30 sec)**: 5 steps (Answer → Re-ask → Compare → Self-check → Score) aur teen signals (C, V, P) dikhao.
 
 ## Viva ke sawaal
 
